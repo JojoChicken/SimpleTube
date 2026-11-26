@@ -195,6 +195,9 @@ function seek(t, id = 0) {
   const unfold = ease.inOut(seg(t, ...T.unfold));
   css(shell, '--clipH', `${unfold * layout.clipH}px`);
   css(shell, '--clipO', seg(t, T.unfold[0] + .2, T.unfold[1]));
+  // Chromium keeps the slider's first (fully clipped) paint while the section unfolds; an invisible
+  // per-frame nudge forces the section to repaint so the track and thumbs show from the start.
+  document.querySelector('.clip-inner').style.transform = `translateX(${(id % 2) * .001}px)`;
 
   // Range: drag end, then start.
   const end = dragValue(t, T.dragEnd, VIDEO.duration, VIDEO.clip[1]);
