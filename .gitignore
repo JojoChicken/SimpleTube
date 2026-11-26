@@ -2,3 +2,5 @@ tools/
 node_modules/
 release-v2/
 desktop/artifacts/
+promo/out/
+promo/assets/
