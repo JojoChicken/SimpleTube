@@ -40,6 +40,10 @@ const assert = require('node:assert/strict');
     // Load a real video.
     await page.locator('#url').fill('https://www.youtube.com/watch?v=jNQXAC9IVRw');
     await page.locator('#url').press('Enter');
+    // While the link is looked up, a "Fetching video…" pill replaces the headline.
+    await page.waitForSelector('#fetching:not([hidden])', { timeout: 5000 });
+    await page.waitForTimeout(400);
+    await shot(page, '01b-fetching.png');
     await page.waitForFunction(() => !document.querySelector('#download').disabled, {}, { timeout: 100000 });
     await page.waitForTimeout(1500);
     await shot(page, '02-ready.png');

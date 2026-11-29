@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 
 const CANCELLED = 'Cancelled';
 
@@ -164,10 +165,37 @@ function run(exe, args, { onLine, signal, timeout = 0, maxOutput = 32 * 1024 * 1
 
 // ---------- Editing-friendly output ----------
 // YouTube's best streams are AV1/VP9 + Opus, which editors such as DaVinci Resolve can't open.
-// Every download therefore ends as MP4 (H.264 + AAC) or WAV. H.264/AAC sources are copied as is;
-// anything else is re-encoded at visually lossless quality, on the GPU when one is available
+// Every download therefore ends as MP4 (H.264 + AAC) or M4A (AAC, with cover art and tags so music
+// players show it properly). H.264/AAC sources are copied as is; anything else is re-encoded at visually
+// lossless quality, on the GPU when one is available
 // (NVENC cq 23 measured equal to x264 CRF 18 on 4K: SSIM 0.9957 vs 0.9958, ~29 Mbit/s).
-const OUTPUT = { full: 'mp4', video: 'mp4', audio: 'wav' };
+const OUTPUT = { full: 'mp4', video: 'mp4', audio: 'm4a' };
+
+// "(Official Video)", "[4K Remaster]", "(Lyrics)"… — noise that doesn't belong in a track title.
+const TITLE_NOISE = /\s*[([](?:official\s*)?(?:music\s*)?(?:video|audio|visuali[sz]er|lyric(?:s)?(?:\s*video)?|mv|hd|hq|4k(?:\s*remaster(?:ed)?)?|remaster(?:ed)?)[)\]]/gi;
+
+/** Player tags from yt-dlp info: YouTube's own music metadata first, then "Artist - Title", then the channel. */
+function tagsFor(info) {
+  const channel = (info.channel || info.uploader || '').replace(/\s*-\s*Topic$/i, '').trim();
+  let artist = (info.artists?.[0] || info.artist || info.creator || '').trim();
+  let title = (info.track || '').trim();
+  if (!title) {
+    const clean = (info.title || '').replace(TITLE_NOISE, '').replace(/\s{2,}/g, ' ').trim();
+    // "Artist - Title" only for music: other videos ("Big Buck Bunny 4K - Blender Short Film") keep their title.
+    const isMusic = (info.categories || []).includes('Music');
+    const split = isMusic && /^(.+?)\s+[-–—]\s+(.+)$/.exec(clean);
+    if (split) { artist ||= split[1].trim(); title = split[2].trim(); }
+    else title = clean || info.title || '';
+  }
+  const year = String(info.release_year || info.release_date?.slice(0, 4) || info.upload_date?.slice(0, 4) || '');
+  return { title, artist: artist || channel, album: (info.album || '').trim(), year, url: info.webpage_url || '' };
+}
+
+function metadataArgs(tags) {
+  if (!tags) return [];
+  const pairs = [['title', tags.title], ['artist', tags.artist], ['album', tags.album], ['date', tags.year], ['comment', tags.url]];
+  return ['-map_metadata', '-1', ...pairs.filter(([, v]) => v).flatMap(([k, v]) => ['-metadata', `${k}=${v}`])];
+}
 const H264 = {
   h264_nvenc: ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '23', '-b:v', '0', '-spatial-aq', '1'],
   h264_amf: ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '22', '-qp_b', '24'],
@@ -207,21 +235,33 @@ class Engine {
       ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file], { signal, timeout: 30000 }));
   }
 
-  /** Converts yt-dlp's intermediate file to MP4 (H.264 + AAC) or WAV; reports 0…1 through onFraction. */
-  async makeEditFriendly(source, mode, onFraction, signal) {
+  /**
+   * Converts yt-dlp's intermediate file to MP4 (H.264 + AAC) or M4A; reports 0…1 through onFraction.
+   * `tags` become title/artist/album/date/comment; `cover` (image bytes) is embedded in M4A as a square cover.
+   * Videos get tags but no embedded picture: editors may treat it as a second video track.
+   */
+  async makeEditFriendly(source, mode, onFraction, signal, { tags, cover } = {}) {
     const info = await this.probe(source, signal);
     const video = info.streams.find(s => s.codec_type === 'video'), audio = info.streams.find(s => s.codec_type === 'audio');
     const duration = Number(info.format.duration) || 0;
     const target = await finalPath(source, OUTPUT[mode]);
-    const audioArgs = mode === 'audio' ? ['-c:a', 'pcm_s16le']
-      : audio?.codec_name === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '256k'];
-    const maps = mode === 'audio' ? ['-map', '0:a:0', '-vn'] : mode === 'video' ? ['-map', '0:v:0', '-an'] : ['-map', '0:v:0', '-map', '0:a:0'];
+    const audioArgs = audio?.codec_name === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '256k'];
+    let coverFile = null;
+    if (mode === 'audio' && cover?.length) {
+      coverFile = path.join(os.tmpdir(), `simpletube-cover-${process.pid}-${Date.now()}.img`);
+      await fs.writeFile(coverFile, cover);
+    }
+    const coverArgs = coverFile
+      ? ['-map', '1:v:0', '-c:v', 'mjpeg', '-q:v', '2', '-filter:v', 'crop=min(iw\\,ih):min(iw\\,ih),scale=720:720', '-disposition:v:0', 'attached_pic']
+      : [];
+    const maps = mode === 'audio' ? ['-map', '0:a:0'] : mode === 'video' ? ['-map', '0:v:0', '-an'] : ['-map', '0:v:0', '-map', '0:a:0'];
 
     const encode = async encoder => {
-      const videoArgs = mode === 'audio' ? []
+      const videoArgs = mode === 'audio' ? coverArgs
         : video?.codec_name === 'h264' ? ['-c:v', 'copy'] : [...H264[encoder], '-pix_fmt', 'yuv420p'];
-      const args = ['-v', 'error', '-n', '-i', source, ...maps, ...videoArgs, ...(mode === 'video' ? [] : audioArgs),
-        ...(OUTPUT[mode] === 'mp4' ? ['-movflags', '+faststart'] : []), '-progress', 'pipe:1', '-nostats', target];
+      const args = ['-v', 'error', '-n', '-i', source, ...(coverFile ? ['-i', coverFile] : []),
+        ...maps, ...videoArgs, ...(mode === 'video' ? [] : audioArgs), ...metadataArgs(tags),
+        '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', target];
       await run(path.join(this.tools, 'ffmpeg.exe'), args, {
         signal,
         onLine: line => {
@@ -244,6 +284,8 @@ class Engine {
       await removeTarget();
       await fs.rm(source, { force: true });
       throw error;
+    } finally {
+      if (coverFile) await fs.rm(coverFile, { force: true });
     }
     await fs.rm(source, { force: true });
     return target;
@@ -258,7 +300,7 @@ class Engine {
     });
     if (info.is_live) throw Error('Wait until the live stream ends.');
     if (!info.duration) throw Error('This video has no fixed length.');
-    return { url: normalizeUrl(url), title: info.title, duration: info.duration, id: info.id, thumbnail: info.thumbnail, uploader: info.uploader, auth };
+    return { url: normalizeUrl(url), title: info.title, duration: info.duration, id: info.id, thumbnail: info.thumbnail, uploader: info.uploader, tags: tagsFor(info), auth };
   }
 
   async download(request, onEvent, signal) {
@@ -301,15 +343,16 @@ class Engine {
     finalFile = await this.makeEditFriendly(finalFile, request.mode, fraction => {
       lastPercent = Math.max(lastPercent, share + (98 - share) * fraction);
       onEvent({ stage: 'processing', percent: lastPercent });
-    }, signal);
+    }, signal, { tags: request.tags, cover: request.cover });
 
     onEvent({ stage: 'processing', percent: 98 });
     const probe = await this.probe(finalFile, signal);
-    const kinds = new Set(probe.streams.map(s => s.codec_type));
+    const streams = probe.streams.filter(s => !s.disposition?.attached_pic); // the M4A cover is a picture, not a track
+    const kinds = new Set(streams.map(s => s.codec_type));
     const wantVideo = request.mode !== 'audio', wantAudio = request.mode !== 'video';
     if (kinds.has('video') !== wantVideo || kinds.has('audio') !== wantAudio) throw Error('The file tracks do not match the chosen mode.');
-    const codecs = probe.streams.map(s => s.codec_name);
-    if (codecs.some(c => !['h264', 'aac', 'pcm_s16le'].includes(c))) throw Error(`Unexpected codec in the finished file: ${codecs.join(', ')}`);
+    const codecs = streams.map(s => s.codec_name);
+    if (codecs.some(c => !['h264', 'aac'].includes(c))) throw Error(`Unexpected codec in the finished file: ${codecs.join(', ')}`);
     if (request.range.partial && Math.abs(Number(probe.format.duration) - (request.range.end - request.range.start)) > 2) {
       throw Error('The clip length differs from the selected range. Check the file.');
     }
@@ -317,4 +360,4 @@ class Engine {
   }
 }
 
-module.exports = { Engine, CANCELLED, MESSAGES, withSignIn, normalizeUrl, parseTime, rangeFor, commonArgs, downloadArgs, run };
+module.exports = { Engine, CANCELLED, MESSAGES, withSignIn, tagsFor, normalizeUrl, parseTime, rangeFor, commonArgs, downloadArgs, run };

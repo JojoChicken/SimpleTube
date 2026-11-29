@@ -56,7 +56,10 @@ app.whenReady().then(async () => {
           const type = response.headers.get('content-type')?.split(';')[0].trim();
           if (response.ok && /^image\/(jpeg|png|webp)$/.test(type)) {
             const bytes = Buffer.from(await response.arrayBuffer());
-            if (bytes.length < 5e6) thumbnail = `data:${type};base64,` + bytes.toString('base64');
+            if (bytes.length < 5e6) {
+              thumbnail = `data:${type};base64,` + bytes.toString('base64');
+              metadata.cover = bytes; // reused as the cover art of audio downloads
+            }
           }
         }
       } catch {}
@@ -81,7 +84,9 @@ app.whenReady().then(async () => {
     await fs.writeFile(configFile, JSON.stringify(settings));
     const controller = new AbortController(); downloadController = controller; finalFile = null;
     try {
-      const result = await engine.download({ ...request, folder, range, url: metadata.url, auth: Boolean(metadata.auth) },data => { if (!win.isDestroyed()) win.webContents.send('progress', data); }, controller.signal);
+      // Tags and cover come from our own inspect(), never from the renderer.
+      const result = await engine.download({ ...request, folder, range, url: metadata.url, auth: Boolean(metadata.auth),
+        tags: metadata.tags, cover: metadata.cover }, data => { if (!win.isDestroyed()) win.webContents.send('progress', data); }, controller.signal);
       finalFile = result.file;
       return result;
     } finally { if (downloadController === controller) downloadController = null; }

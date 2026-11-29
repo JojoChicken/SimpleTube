@@ -65,3 +65,15 @@ test('Cancelled child jobs cannot report success', async () => {
   controller.abort();
   await assert.rejects(promise, new RegExp(CANCELLED));
 });
+
+test('Player tags: YouTube music metadata first, then "Artist - Title" without noise, then the channel', () => {
+  const { tagsFor } = require('../engine');
+  assert.deepEqual(tagsFor({ title: 'Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)', categories: ['Music'], channel: 'Rick Astley', upload_date: '20091025', webpage_url: 'u' }),
+    { title: 'Never Gonna Give You Up', artist: 'Rick Astley', album: '', year: '2009', url: 'u' });
+  const music = tagsFor({ title: 'x', track: 'Never Gonna Give You Up', artists: ['Rick Astley'], album: 'Whenever You Need Somebody', release_year: 1987, channel: 'Rick Astley - Topic' });
+  assert.deepEqual([music.artist, music.title, music.album, music.year], ['Rick Astley', 'Never Gonna Give You Up', 'Whenever You Need Somebody', '1987']);
+  const plain = tagsFor({ title: 'Me at the zoo', channel: 'jawed', upload_date: '20050424' });
+  assert.deepEqual([plain.artist, plain.title, plain.year], ['jawed', 'Me at the zoo', '2005']);
+  const film = tagsFor({ title: 'Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film', categories: ['Film & Animation'], channel: 'Blender' });
+  assert.deepEqual([film.artist, film.title], ['Blender', 'Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film']);
+});

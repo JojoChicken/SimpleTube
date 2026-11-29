@@ -42,6 +42,8 @@ function render() {
   const { phase } = state, hasVideo = Boolean(state.info);
   shell.classList.toggle('has-video', hasVideo);
   shell.classList.toggle('downloading', phase === 'downloading');
+  shell.classList.toggle('inspecting', phase === 'inspecting');
+  $('fetching').hidden = phase !== 'inspecting';
   for (const id of ['url', 'folder', 'paste', 'chooseFolder', 'start', 'end', 'resetRange']) $(id).disabled = busy();
   for (const thumb of [$('thumbStart'), $('thumbEnd')]) thumb.disabled = busy();
   document.querySelectorAll('.mode').forEach(b => { b.disabled = busy(); });

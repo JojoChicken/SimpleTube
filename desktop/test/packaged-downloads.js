@@ -31,6 +31,8 @@ const cases = [
       await page.locator('#url').fill(c.url);
       await page.locator('#url').press('Enter');
       await page.waitForFunction(() => !document.querySelector('#download').disabled || document.querySelector('#error').textContent, {}, { timeout: 120000 });
+      const inspectError = await page.locator('#error').innerText();
+      if (inspectError) { failed++; console.log(`FAIL  ${c.name}: ${inspectError}`); continue; }
       // Type like a user: instant fill() races the unfolding clip section.
       const typeInto = async (id, text) => { await page.locator(id).click(); await page.keyboard.press('Control+A'); await page.keyboard.type(text); };
       if (c.start) { await typeInto('#start', c.start); await typeInto('#end', c.end); }
@@ -50,9 +52,12 @@ const cases = [
       const probe = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', path.join(folder, file)]));
       const streams = probe.streams.map(s => `${s.codec_type}:${s.codec_name}${s.height ? ' ' + s.height + 'p' : ''}${s.sample_rate ? ' ' + s.sample_rate / 1000 + 'kHz' : ''}`).join(', ');
       const kbps = Math.round(Number(probe.format.bit_rate) / 1000);
+      const t = probe.format.tags || {};
+      const pic = probe.streams.find(s => s.disposition?.attached_pic);
+      const tagLine = `artist="${t.artist || ''}" title="${t.title || ''}" date=${t.date || ''}${pic ? ` cover=${pic.width}x${pic.height}` : ''}`;
       if (!ringOk) failed++;
       console.log(`${ringOk ? 'OK  ' : 'FAIL'}  ${c.name}: ${file} — ${Number(probe.format.duration).toFixed(1)}s — ${streams} — ${kbps} kbps total`);
-      console.log(`      ring every 0.5 s: ${ring.join(' ')}`);
+      console.log(`      tags: ${tagLine}`);
     }
   } finally { await app.close(); }
   if (failed) process.exitCode = 1;

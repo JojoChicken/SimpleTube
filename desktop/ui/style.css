@@ -182,7 +182,25 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   margin: 0; font-size: 25px; font-weight: 600; letter-spacing: -.6px;
   transition: opacity .5s var(--ease), translate .6s var(--ease);
 }
-.shell.has-video .headline { opacity: 0; translate: 0 -10px; pointer-events: none; }
+.shell.has-video .headline, .shell.inspecting .headline { opacity: 0; translate: 0 -10px; pointer-events: none; }
+
+/* Shown while the link is being looked up (can take a while on a slow connection). */
+.fetching {
+  position: absolute; display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px 10px 12px; border-radius: 999px;
+  font-size: 13px; font-weight: 500; color: rgba(245, 239, 232, .82);
+  background: rgba(255, 255, 255, .06);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: inset 0 0 0 var(--hairline) var(--edge);
+  animation: rise .4s var(--ease);
+}
+.fetch-spinner {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: conic-gradient(from var(--spin), transparent 0deg, var(--ember-2) 300deg, var(--ember-3) 360deg);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  animation: spin 1s linear infinite;
+}
 
 .ring {
   --p: 0; position: absolute; width: 92px; height: 92px; border-radius: 50%;
